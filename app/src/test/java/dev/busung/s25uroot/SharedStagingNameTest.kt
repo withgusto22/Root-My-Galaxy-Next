@@ -37,6 +37,10 @@ class SharedStagingNameTest {
         // app stopped writing them when it moved its own names to the fork's prefix. One reappearing
         // here would be a run staging into a file the other install is using, which no test of this
         // app's own behaviour could notice: both apps work perfectly until they run at the same time.
+        assertTrue(
+            "an S921W target path collides with the other install's staged names",
+            S921W_TARGET_NAMES.intersect(WRITTEN_BY_THE_OTHER_INSTALL).isEmpty(),
+        )
         val offenders = stagedInSources()
             .filterNot { it.name in PAYLOAD_OWNED_NAMES || isThisForksOwn(it.name) }
 
@@ -82,8 +86,12 @@ class SharedStagingNameTest {
         override fun toString(): String = "${file.path}:$line: $path"
     }
 
-    /** The fork's own generation of names, with or without the leading dot the markers use. */
-    private fun isThisForksOwn(name: String): Boolean = name.removePrefix(".").startsWith(FORK_PREFIX)
+    /**
+     * Fork-prefixed names and the isolated S921W names inherited from its device-specific procedure.
+     * The exact target names are checked against the other install's staging list below.
+     */
+    private fun isThisForksOwn(name: String): Boolean =
+        name.removePrefix(".").startsWith(FORK_PREFIX) || name in S921W_TARGET_NAMES
 
     /**
      * Every path the shipped sources name under the directory, read the way [StagedResidueTest] reads
@@ -139,6 +147,15 @@ class SharedStagingNameTest {
 
         /** The prefix this fork's own staged names carry. */
         const val FORK_PREFIX = "rmgnext-"
+
+        /** Fixed names used only by the dedicated S921W target procedure. */
+        val S921W_TARGET_NAMES = setOf(
+            "solid",
+            "su_temp.sock",
+            "cve-e1q-102-stable.so",
+            "cve-2026-43499-root2",
+            "ksud-candB",
+        )
 
         /**
          * What the app this fork came from stages, read off its own staging code.
