@@ -41,7 +41,7 @@ class S921WRecoveryInvariantTest {
         )
         assertTrue(
             "resume must reuse the saved gate log",
-            source.contains("S921WRunStore.lastAttemptLog(this).ifBlank { \"\\$logDir/gate.txt\" }"),
+            source.contains("S921WRunStore.lastAttemptLog(this).ifBlank { \"\$logDir/gate.txt\" }"),
         )
 
         val observeBranch = source.indexOf("if (recoveringAttempt) {")
