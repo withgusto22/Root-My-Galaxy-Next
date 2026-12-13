@@ -24,11 +24,11 @@ class S921WRecoveryInvariantTest {
         )
 
         assertTrue("the transient error branch should keep the run armed", pauseBlock.contains("S921WRunStore.setStatus("))
-        assertTrue("the paused message should be visible", pauseBlock.contains("PAUSED —"))
+        val savedStatusCall = pauseBlock.substringAfter("S921WRunStore.setStatus(").substringBefore(")")
+        assertTrue("the paused message should be visible", savedStatusCall.contains("PAUSED —"))
         assertTrue(
             "the transient pause must not replace PHASE with PAUSED",
-            !pauseBlock.contains("setStatus(this@S921WRootService,") ||
-                !Regex("setStatus\\([\\s\\S]*?PAUSED[\\s\\S]*?,\\s*\"PAUSED\"").containsMatchIn(pauseBlock),
+            !savedStatusCall.contains("\"PAUSED\""),
         )
     }
 
@@ -41,7 +41,7 @@ class S921WRecoveryInvariantTest {
         )
         assertTrue(
             "resume must reuse the saved gate log",
-            source.contains("S921WRunStore.lastAttemptLog(this).ifBlank { \"$logDir/gate.txt\" }"),
+            source.contains("S921WRunStore.lastAttemptLog(this).ifBlank { \"\\$logDir/gate.txt\" }"),
         )
 
         val observeBranch = source.indexOf("if (recoveringAttempt) {")
