@@ -246,10 +246,12 @@ class S921WRootService : Service() {
                 } else {
                     // A transient ADB/wireless-debugging failure must not erase the run's remaining
                     // boot budget. It stays armed for an explicit Resume after pairing/transport is fixed.
+                    // Update only the displayed status. Keep PHASE unchanged: if the transport
+                    // dropped during ATTEMPTING, Resume must observe that same attempt's gate log and
+                    // helper state rather than incrementing and launching a duplicate attempt.
                     S921WRunStore.setStatus(
                         this@S921WRootService,
                         "PAUSED — $reason. The bounded run remains armed; fix wireless ADB and tap Resume.",
-                        "PAUSED",
                     )
                     S921WRunStore.append(this@S921WRootService, "Run paused without consuming another boot or attempt.")
                 }
