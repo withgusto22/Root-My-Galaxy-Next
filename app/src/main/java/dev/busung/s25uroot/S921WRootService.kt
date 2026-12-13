@@ -140,6 +140,9 @@ internal object S921WRunStore {
         prefs(context).edit().putInt(DEAD, count).commit()
     }
 
+    fun lastAttemptLog(context: Context): String =
+        prefs(context).getString(LAST_ATTEMPT_LOG, "").orEmpty()
+
     fun append(context: Context, line: String) {
         synchronized(this) {
             val p = prefs(context)
@@ -278,9 +281,9 @@ class S921WRootService : Service() {
 
             ensureAssets(session)
             val existingSu = session.shell("su -c id").output
-            if (isRootId(existingSu)) {
-                S921WRunStore.append(this, "su -c id already reports uid=0 on this boot; skipping the exploit.")
-                installAndVerifyKernelSu(session)
+            if (isRootId(existingSu) && verifyAlreadyLoadedKernelSu(session)) {
+                S921WRunStore.append(this, "su -c id and /proc/modules already prove KernelSU is active; skipping the exploit.")
+                finishVerified(session)
                 return
             }
 
@@ -292,7 +295,7 @@ class S921WRootService : Service() {
             }
 
             val state = S921WRunStore.snapshot(this)
-            var attempt = maxOf(1, state.attempt + if (state.phase == "ATTEMPTING") 1 else 0)
+            var attempt = if (state.phase == "ATTEMPTING") state.attempt else maxOf(1, state.attempt + 1)
             var dead = state.deadAttempts
             while (attempt <= MAX_ATTEMPTS) {
                 if (S921WRunStore.stopRequested(this)) {
@@ -300,44 +303,50 @@ class S921WRootService : Service() {
                     return
                 }
 
+                val recoveringAttempt = state.phase == "ATTEMPTING" && attempt == state.attempt
                 val logDir = "/data/local/tmp/solid/b${state.boot}a$attempt"
-                val gateLog = "$logDir/gate.txt"
-                S921WRunStore.beginAttempt(this, attempt, gateLog)
-                S921WRunStore.append(this, "Starting exploit attempt $attempt/$MAX_ATTEMPTS on boot ${state.boot}/$MAX_BOOTS.")
-                val prepare = session.shell("mkdir -p $logDir && : > $gateLog")
-                check(prepare.exitCode == 0) { "Could not prepare the per-attempt log: ${prepare.output}" }
+                val gateLog = if (recoveringAttempt) {
+                    S921WRunStore.lastAttemptLog(this).ifBlank { "$logDir/gate.txt" }
+                } else {
+                    "$logDir/gate.txt"
+                }
+                if (recoveringAttempt) {
+                    S921WRunStore.append(this, "Resuming observation of the already-started attempt $attempt; no second exploit process will be launched.")
+                } else {
+                    S921WRunStore.beginAttempt(this, attempt, gateLog)
+                    S921WRunStore.append(this, "Starting exploit attempt $attempt/$MAX_ATTEMPTS on boot ${state.boot}/$MAX_BOOTS.")
+                    val prepare = session.shell("mkdir -p $logDir && : > $gateLog")
+                    check(prepare.exitCode == 0) { "Could not prepare the per-attempt log: ${prepare.output}" }
 
-                // This is the verified S24 command shape: one exploit attempt, the gate slot pinned to 0,
-                // the S24 root helper, and its matching preload. Do not substitute the app's generic helper.
-                val launch = "setsid sh -c 'EXPLOIT_ATTEMPTS=1 P0_GATE_SLOT_INDEX=0 " +
-                    "CVE43499_ROOT_HELPER=$HELPER_PATH LD_PRELOAD=$PRELOAD_PATH " +
-                    "nohup sleep 3600 > $gateLog 2>&1' </dev/null >/dev/null 2>&1 &"
-                session.shell(launch)
+                    // This is the verified S24 command shape: one exploit attempt, the gate slot pinned to 0,
+                    // the S24 root helper, and its matching preload. Do not substitute the app's generic helper.
+                    val launch = "setsid sh -c 'EXPLOIT_ATTEMPTS=1 P0_GATE_SLOT_INDEX=0 " +
+                        "CVE43499_ROOT_HELPER=$HELPER_PATH LD_PRELOAD=$PRELOAD_PATH " +
+                        "nohup sleep 3600 > $gateLog 2>&1' </dev/null >/dev/null 2>&1 &"
+                    session.shell(launch)
+                }
 
                 var rawLog = ""
+                var previousLog = ""
                 var markerSeen = false
-                repeat(ATTEMPT_POLLS) {
-                    if (S921WRunStore.stopRequested(this)) {
-                        // Do not tear down a process whose exact lifetime cannot be established through
-                        // shell transport. Let this bounded 144-second attempt finish, then stop retries.
-                    }
+                var poll = 0
+                while (poll < ATTEMPT_POLLS) {
                     delay(ATTEMPT_POLL_MILLIS)
                     rawLog = session.shell("tail -c 3000 $gateLog 2>/dev/null").output
-                    if (rawLog.isNotBlank()) {
+                    if (rawLog.isNotBlank() && rawLog != previousLog) {
                         S921WRunStore.append(this, "Attempt $attempt log: " + rawLog.takeLast(900).trim())
+                        previousLog = rawLog
                     }
                     if (
                         rawLog.contains("exploit completed") ||
                         rawLog.contains("exploit failed") ||
-                        rawLog.contains("refusing retry")
+                        rawLog.contains("refusing retry") ||
+                        isRootId(rootHelperId(session))
                     ) {
                         markerSeen = true
-                        return@repeat
+                        break
                     }
-                    if (isRootId(rootHelperId(session))) {
-                        markerSeen = true
-                        return@repeat
-                    }
+                    poll++
                 }
 
                 val rootOutput = rootHelperId(session)
@@ -377,9 +386,9 @@ class S921WRootService : Service() {
 
     private suspend fun prepareFirstBoot(session: WirelessAdbSession) {
         val alreadyRoot = session.shell("su -c id").output
-        if (isRootId(alreadyRoot)) {
-            S921WRunStore.append(this, "su -c id already reports uid=0; no exploit or reboot needed.")
-            installAndVerifyKernelSu(session)
+        if (isRootId(alreadyRoot) && verifyAlreadyLoadedKernelSu(session)) {
+            S921WRunStore.append(this, "su -c id and /proc/modules already prove KernelSU is active; no exploit or reboot needed.")
+            finishVerified(session)
             return
         }
 
@@ -400,20 +409,19 @@ class S921WRootService : Service() {
     private suspend fun waitForBootSettled(session: WirelessAdbSession) {
         S921WRunStore.setStatus(this, "Waiting for Android boot completion", "WAITING_SETTLE")
         var complete = false
-        repeat(BOOT_COMPLETE_POLLS) {
-            val result = session.shell("getprop sys.boot_completed").output.trim()
-            if (result == "1") {
+        for (poll in 0 until BOOT_COMPLETE_POLLS) {
+            if (session.shell("getprop sys.boot_completed").output.trim() == "1") {
                 complete = true
-                return@repeat
+                break
             }
             delay(BOOT_POLL_MILLIS)
         }
         check(complete) { "Android did not report sys.boot_completed=1 within the boot wait window." }
 
         var uptime = 0L
-        repeat(UPTIME_POLLS) {
+        for (poll in 0 until UPTIME_POLLS) {
             uptime = session.shell("cut -d. -f1 /proc/uptime").output.trim().toLongOrNull() ?: 0L
-            if (uptime >= MIN_BOOT_UPTIME_SECONDS) return@repeat
+            if (uptime >= MIN_BOOT_UPTIME_SECONDS) break
             delay(UPTIME_POLL_MILLIS)
         }
         check(uptime >= MIN_BOOT_UPTIME_SECONDS) {
@@ -528,32 +536,53 @@ class S921WRootService : Service() {
         // The loader's exit/output is not accepted as proof. Read the module list and su interface
         // separately, through the ADB shell, after the loader has returned.
         delay(8_000)
+        val verified = waitForIndependentKernelSuProof(session)
+        S921WRunStore.append(this, "Independent /proc/modules check: ${verified.moduleLine.ifBlank { "<kernelsu not listed>" }}")
+        S921WRunStore.append(this, "Independent su -c id check: ${verified.suId.ifBlank { "<no output>" }}")
+        S921WRunStore.append(this, "Independent SELinux-context check: ${verified.selinuxContext.ifBlank { "<expected context not seen>" }}")
+        check(verified.moduleLine.isNotBlank()) { "KernelSU is absent from /proc/modules after late-load." }
+        check(isRootId(verified.suId)) { "su -c id did not independently return uid=0(root)." }
+        check(verified.selinuxContext.contains("u:r:ksu:s0")) {
+            "su did not report the expected KernelSU SELinux context u:r:ksu:s0."
+        }
+        finishVerified(session)
+    }
+
+    private data class KernelSuProof(
+        val moduleLine: String,
+        val suId: String,
+        val selinuxContext: String,
+    )
+
+    private suspend fun verifyAlreadyLoadedKernelSu(session: WirelessAdbSession): Boolean {
+        val proof = waitForIndependentKernelSuProof(session, polls = 1)
+        return proof.moduleLine.isNotBlank() &&
+            isRootId(proof.suId) &&
+            proof.selinuxContext.contains("u:r:ksu:s0")
+    }
+
+    private suspend fun waitForIndependentKernelSuProof(
+        session: WirelessAdbSession,
+        polls: Int = 5,
+    ): KernelSuProof {
         var moduleLine = ""
         var suId = ""
-        var selinuxContext = ""
-        repeat(5) {
+        var context = ""
+        for (poll in 0 until polls) {
             moduleLine = session.shell("grep -w kernelsu /proc/modules 2>/dev/null").output.trim()
             suId = session.shell("su -c id").output.trim()
-            selinuxContext = when {
+            context = when {
                 suId.contains("context=u:r:ksu:s0") -> "u:r:ksu:s0"
                 else -> session.shell("su -c 'id -Z'").output.trim()
                     .lineSequence().firstOrNull { it.contains("u:r:ksu:s0") }.orEmpty()
             }
-            if (moduleLine.isNotBlank() && isRootId(suId) && selinuxContext.contains("u:r:ksu:s0")) {
-                return@repeat
-            }
-            delay(2_000)
+            if (moduleLine.isNotBlank() && isRootId(suId) && context.contains("u:r:ksu:s0")) break
+            if (poll + 1 < polls) delay(2_000)
         }
+        return KernelSuProof(moduleLine, suId, context)
+    }
 
-        S921WRunStore.append(this, "Independent /proc/modules check: ${moduleLine.ifBlank { "<kernelsu not listed>" }}")
-        S921WRunStore.append(this, "Independent su -c id check: ${suId.ifBlank { "<no output>" }}")
-        S921WRunStore.append(this, "Independent SELinux-context check: ${selinuxContext.ifBlank { "<expected context not seen>" }}")
-        check(moduleLine.isNotBlank()) { "KernelSU is absent from /proc/modules after late-load." }
-        check(isRootId(suId)) { "su -c id did not independently return uid=0(root)." }
-        check(selinuxContext.contains("u:r:ksu:s0")) {
-            "su did not report the expected KernelSU SELinux context u:r:ksu:s0."
-        }
-
+    private suspend fun finishVerified(session: WirelessAdbSession) {
         session.shell("su -c 'rm -f /data/local/tmp/temp_su.sock /data/local/tmp/su_temp.sock'")
         S921WRunStore.finish(
             this,
@@ -588,15 +617,22 @@ class S921WRootService : Service() {
         val bootId = readBootId(session)
         S921WRunStore.prefsSetAwaitingReboot(this, bootId)
         S921WRunStore.append(this, "Requesting an Android reboot to start the next bounded boot cycle.")
-        val result = session.shell("reboot")
-        check(result.exitCode == 0) {
-            "The shell reboot command was refused (exit ${result.exitCode}): ${result.output}"
+        val result = runCatching { session.shell("reboot") }.getOrNull()
+        if (result != null && result.exitCode != 0) {
+            S921WRunStore.setStatus(
+                this,
+                "Reboot command was refused. The run remains armed; reboot manually to continue.",
+                "WAITING_REBOOT",
+            )
+            S921WRunStore.append(this, "Shell reboot returned exit ${result.exitCode}: ${result.output}")
+            return
         }
         S921WRunStore.setStatus(
             this,
-            "Reboot requested — waiting for BOOT_COMPLETED before continuing",
+            "Reboot command sent or ADB disconnected during restart. If the phone stays on, reboot manually; the saved run will resume after boot.",
             "WAITING_REBOOT",
         )
+        S921WRunStore.append(this, "Reboot request handed to Android; the next exploit cycle waits for a new boot ID and BOOT_COMPLETED.")
     }
 
     private suspend fun openPairedSession(): WirelessAdbSession {
