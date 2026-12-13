@@ -504,3 +504,65 @@ androidComponents {
         variant.sources.assets?.addGeneratedSourceDirectory(stage, StageTwoAsset::outputDir)
     }
 }
+
+
+/**
+ * The three byte-exact S921W artifacts are sourced from the companion root repository at a fixed
+ * revision. They are downloaded at build time rather than copied through a text API (which could
+ * corrupt ELF bytes), and each file is checked against the MD5 values recorded by INSTALL.md.
+ */
+abstract class FetchS921WArtifacts : DefaultTask() {
+    @get:org.gradle.api.tasks.Input
+    abstract val sourceRevision: org.gradle.api.provider.Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun fetchAndVerify() {
+        val revision = sourceRevision.get()
+        val assets = listOf(
+            Triple(
+                "backups/cve-e1q-101-stable.sutemp.so",
+                "s921w/cve-e1q-102-stable.so",
+                "0d241f8374a99edcbc88eb783b37e5f6",
+            ),
+            Triple(
+                "backups/cve-2026-43499-root.sutemp",
+                "s921w/cve-2026-43499-root2",
+                "c9dd4c0cd7cfad24d2bcfa07d40621a7",
+            ),
+            Triple(
+                "kernelsu/ksud-e3q-S9280ZCS6DZF2-kdp",
+                "s921w/ksud-candB",
+                "939a2f454946baf9de4409d16c5a2180",
+            ),
+        )
+        val root = outputDir.get().asFile
+        assets.forEach { (sourcePath, assetPath, expectedMd5) ->
+            val destination = File(root, assetPath)
+            destination.parentFile.mkdirs()
+            val url = java.net.URL(
+                "https://raw.githubusercontent.com/withgusto22/s24-e1q-root/$revision/$sourcePath",
+            )
+            url.openStream().use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
+            val digest = java.security.MessageDigest.getInstance("MD5")
+                .digest(destination.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            check(digest == expectedMd5) {
+                "S921W artifact integrity failure for $sourcePath: expected $expectedMd5, got $digest"
+            }
+            logger.lifecycle("Verified S921W asset $assetPath (MD5 $digest)")
+        }
+    }
+}
+
+val fetchS921WArtifacts = tasks.register<FetchS921WArtifacts>("fetchS921WArtifacts") {
+    sourceRevision.set("b648deb659930294f35a84a39c5df25592d3c97b")
+    outputDir.set(layout.buildDirectory.dir("generated/s921wAssets"))
+}
+
+android.sourceSets.getByName("main").assets.srcDir(fetchS921WArtifacts.map { it.outputDir })
+tasks.named("preBuild").configure { dependsOn(fetchS921WArtifacts) }
