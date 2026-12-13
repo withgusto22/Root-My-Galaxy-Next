@@ -42,6 +42,7 @@ internal object S921WRunStore {
     private const val LOG = "log"
     private const val ORIGINAL_ADB = "original_adb"
     private const val LAST_BOOT_ID = "last_boot_id"
+    private const val EXPECTED_REBOOT = "expected_reboot"
     private const val LAST_ATTEMPT_LOG = "last_attempt_log"
 
     data class Snapshot(
@@ -71,6 +72,7 @@ internal object S921WRunStore {
             .putInt(DEAD, 0)
             .putString(LOG, "")
             .putString(LAST_BOOT_ID, "")
+            .putBoolean(EXPECTED_REBOOT, false)
             .putString(LAST_ATTEMPT_LOG, "")
             .commit()
         append(context, "Run armed by the user. Budget: 8 boots maximum, 10 attempts per boot.")
@@ -113,6 +115,7 @@ internal object S921WRunStore {
             .putInt(BOOT, boot)
             .putInt(ATTEMPT, 0)
             .putInt(DEAD, 0)
+            .putBoolean(EXPECTED_REBOOT, true)
             .putString(PHASE, "WAITING_REBOOT")
             .commit()
     }
@@ -120,6 +123,7 @@ internal object S921WRunStore {
     fun beginBoot(context: Context, bootId: String) {
         prefs(context).edit()
             .putString(LAST_BOOT_ID, bootId)
+            .putBoolean(EXPECTED_REBOOT, false)
             .putInt(ATTEMPT, 0)
             .putInt(DEAD, 0)
             .putString(PHASE, "WAITING_SETTLE")
@@ -168,6 +172,9 @@ internal object S921WRunStore {
 
     fun lastBootId(context: Context): String =
         prefs(context).getString(LAST_BOOT_ID, "").orEmpty()
+
+    fun expectedReboot(context: Context): Boolean =
+        prefs(context).getBoolean(EXPECTED_REBOOT, false)
 
     fun phase(context: Context): String =
         prefs(context).getString(PHASE, "IDLE").orEmpty()
@@ -280,20 +287,36 @@ class S921WRootService : Service() {
             val bootId = readBootId(session)
             val phase = S921WRunStore.phase(this)
             val priorBootId = S921WRunStore.lastBootId(this)
-            if (phase == "WAITING_REBOOT" && priorBootId == bootId) {
+            val rebootExpected = S921WRunStore.expectedReboot(this)
+            if (rebootExpected && priorBootId == bootId) {
                 S921WRunStore.setStatus(
                     this,
-                    "Waiting for reboot. The phone is still on the previous boot; reboot manually or tap Continue.",
+                    "Waiting for reboot. The phone is still on the previous boot; reboot manually to continue.",
                 )
-                S921WRunStore.append(this, "No new boot detected; no exploit attempt was started.")
+                S921WRunStore.append(this, "The planned reboot has not happened yet; no exploit attempt was started.")
                 return
             }
             if (priorBootId != bootId) {
+                if (!rebootExpected && priorBootId.isNotBlank()) {
+                    // A reboot that happened during an attempt is still a boot consumed from the
+                    // original 8-boot ceiling. Planned reboots have EXPECTED_REBOOT=true and were
+                    // already counted before the reboot command was sent.
+                    val consumedBoots = bootIndex + 1
+                    if (consumedBoots > MAX_BOOTS) {
+                        S921WRunStore.finish(
+                            this,
+                            "FAILED — an unexpected reboot exhausted the maximum of $MAX_BOOTS boots.",
+                            success = false,
+                        )
+                        restoreWirelessAdbIfNeeded()
+                        return
+                    }
+                    S921WRunStore.setBoot(this, consumedBoots)
+                    S921WRunStore.append(this, "An unexpected reboot consumed a boot slot; continuing at boot $consumedBoots/$MAX_BOOTS.")
+                }
                 S921WRunStore.beginBoot(this, bootId)
-            } else if (phase == "WAITING_SETTLE" || phase == "ATTEMPTING") {
+            } else if (phase == "WAITING_SETTLE" || phase == "ATTEMPTING" || phase == "PAUSED") {
                 S921WRunStore.append(this, "Resuming the saved state on the same boot.")
-            } else if (phase == "WAITING_REBOOT") {
-                S921WRunStore.beginBoot(this, bootId)
             }
 
             acquireWakeLock()
@@ -834,5 +857,9 @@ class S921WRootService : Service() {
 /** A same-boot reboot marker setter kept with the persisted run-state implementation. */
 private fun S921WRunStore.prefsSetAwaitingReboot(context: Context, bootId: String) {
     val prefs = context.getSharedPreferences("s921w_root_run", Context.MODE_PRIVATE)
-    prefs.edit().putString("last_boot_id", bootId).putString("phase", "WAITING_REBOOT").commit()
+    prefs.edit()
+        .putString("last_boot_id", bootId)
+        .putBoolean("expected_reboot", true)
+        .putString("phase", "WAITING_REBOOT")
+        .commit()
 }
