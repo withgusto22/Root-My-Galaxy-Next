@@ -113,8 +113,11 @@ internal enum class ResidueRole(@StringRes val labelRes: Int) {
      */
     Report(R.string.residue_role_report),
 
-    /** A socket the staged daemon leaves open. */
+    /** A socket a staged daemon or helper leaves open. */
     Socket(R.string.residue_role_socket),
+
+    /** A directory holding attempt logs and state files. */
+    Directory(R.string.residue_role_directory),
 }
 
 /**
@@ -397,6 +400,12 @@ internal object StagedResidue {
         StagedPath("/data/local/tmp/ksud-s25u-kdp", ResidueRole.Daemon),
         StagedPath("/data/local/tmp/.ksud-stage", ResidueRole.Daemon),
         StagedPath("/data/local/tmp/temp_su.sock", ResidueRole.Socket),
+        // S921W's attempt log folder, helper assets and alternate cleanup socket.
+        StagedPath("/data/local/tmp/solid", ResidueRole.Directory),
+        StagedPath("/data/local/tmp/su_temp.sock", ResidueRole.Socket),
+        StagedPath("/data/local/tmp/cve-e1q-102-stable.so", ResidueRole.Payload),
+        StagedPath("/data/local/tmp/cve-2026-43499-root2", ResidueRole.Helper),
+        StagedPath("/data/local/tmp/ksud-candB", ResidueRole.Daemon),
         StagedPath("/data/local/tmp/rmgnext-helper", ResidueRole.Helper),
         // The one entry here that is named from the code that writes it rather than typed out beside it:
         // this path is a shell-readable copy of the helper APK, and the reason it may not drift is that
