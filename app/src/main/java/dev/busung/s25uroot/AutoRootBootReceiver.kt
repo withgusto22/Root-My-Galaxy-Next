@@ -25,6 +25,23 @@ class AutoRootBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
 
+        // The dedicated S921W flow owns this boot while its explicitly armed, bounded run is active.
+        // It must take priority over the generic payload/autoroot paths so two kernel exploits can never
+        // be started against the same boot. Opening the app alone never sets this flag.
+        if (S921WRunStore.isArmed(context)) {
+            try {
+                S921WRootService.continueAfterBoot(context)
+            } catch (error: Throwable) {
+                S921WRunStore.setStatus(
+                    context,
+                    "PAUSED — Android refused to resume the S921W service: ${error.message}. The run remains armed.",
+                    "PAUSED",
+                )
+                AppLog.error(AppLogTags.BOOT, "S921W service was refused at boot", error)
+            }
+            return
+        }
+
         // The quick reading only: this runs inside the framework's boot broadcast, and the fallback
         // starts a process and waits on it. A wrong no here costs a wake-up, not an install - the
         // gate asks again, authoritatively, before it spends this boot's attempt.
