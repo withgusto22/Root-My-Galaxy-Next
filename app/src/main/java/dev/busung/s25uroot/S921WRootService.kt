@@ -790,7 +790,7 @@ class S921WRootService : Service() {
         private const val UPTIME_POLL_MILLIS = 5_000L
         private const val ATTEMPT_POLLS = 12
         private const val ATTEMPT_POLL_MILLIS = 12_000L
-        private const val WAKELOCK_MAX_MILLIS = 25 * 60 * 1_000L
+        private const val WAKELOCK_MAX_MILLIS = 35 * 60 * 1_000L
 
         private const val PRELOAD_PATH = "/data/local/tmp/cve-e1q-102-stable.so"
         private const val HELPER_PATH = "/data/local/tmp/cve-2026-43499-root2"
