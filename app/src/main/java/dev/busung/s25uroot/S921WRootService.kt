@@ -110,11 +110,12 @@ internal object S921WRunStore {
         edit.commit()
     }
 
-    fun setBoot(context: Context, boot: Int) {
+    fun setBoot(context: Context, boot: Int, currentBootId: String) {
         prefs(context).edit()
             .putInt(BOOT, boot)
             .putInt(ATTEMPT, 0)
             .putInt(DEAD, 0)
+            .putString(LAST_BOOT_ID, currentBootId)
             .putBoolean(EXPECTED_REBOOT, true)
             .putString(PHASE, "WAITING_REBOOT")
             .commit()
@@ -311,7 +312,7 @@ class S921WRootService : Service() {
                         restoreWirelessAdbIfNeeded()
                         return
                     }
-                    S921WRunStore.setBoot(this, consumedBoots)
+                    S921WRunStore.setBoot(this, consumedBoots, bootId)
                     S921WRunStore.append(this, "An unexpected reboot consumed a boot slot; continuing at boot $consumedBoots/$MAX_BOOTS.")
                 }
                 S921WRunStore.beginBoot(this, bootId)
@@ -448,9 +449,10 @@ class S921WRootService : Service() {
             return
         }
 
-        S921WRunStore.setBoot(this, 1)
+        val currentBootId = readBootId(session)
+        S921WRunStore.setBoot(this, 1, currentBootId)
         S921WRunStore.append(this, "Assets staged and hash-verified. Starting the original procedure's first reboot.")
-        requestReboot(session)
+        requestReboot(session, currentBootId)
     }
 
     private suspend fun waitForBootSettled(session: WirelessAdbSession) {
@@ -661,14 +663,13 @@ class S921WRootService : Service() {
             return
         }
         val nextBoot = currentBoot + 1
-        S921WRunStore.setBoot(this, nextBoot)
+        val currentBootId = readBootId(session)
+        S921WRunStore.setBoot(this, nextBoot, currentBootId)
         S921WRunStore.append(this, "No root on boot $currentBoot. The next bounded cycle is boot $nextBoot/$MAX_BOOTS.")
-        requestReboot(session)
+        requestReboot(session, currentBootId)
     }
 
-    private suspend fun requestReboot(session: WirelessAdbSession) {
-        val bootId = readBootId(session)
-        S921WRunStore.prefsSetAwaitingReboot(this, bootId)
+    private suspend fun requestReboot(session: WirelessAdbSession, bootId: String) {
         S921WRunStore.append(this, "Requesting an Android reboot to start the next bounded boot cycle.")
         val result = runCatching { session.shell("reboot") }.getOrNull()
         if (result != null && result.exitCode != 0) {
@@ -852,14 +853,4 @@ class S921WRootService : Service() {
             )
         }
     }
-}
-
-/** A same-boot reboot marker setter kept with the persisted run-state implementation. */
-private fun S921WRunStore.prefsSetAwaitingReboot(context: Context, bootId: String) {
-    val prefs = context.getSharedPreferences("s921w_root_run", Context.MODE_PRIVATE)
-    prefs.edit()
-        .putString("last_boot_id", bootId)
-        .putBoolean("expected_reboot", true)
-        .putString("phase", "WAITING_REBOOT")
-        .commit()
 }
