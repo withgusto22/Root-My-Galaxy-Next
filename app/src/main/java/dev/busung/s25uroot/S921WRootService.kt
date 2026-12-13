@@ -197,8 +197,18 @@ class S921WRootService : Service() {
         latestStartId = startId
         if (intent?.action == ACTION_STOP) {
             S921WRunStore.requestStop(this)
-            updateNotification()
-            if (runJob?.isActive != true) stopSelf(startId)
+            if (runJob?.isActive != true) {
+                S921WRunStore.finish(
+                    this,
+                    "Stopped before the next attempt or reboot.",
+                    success = false,
+                )
+                restoreWirelessAdbIfNeeded()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            } else {
+                updateNotification()
+            }
             return START_NOT_STICKY
         }
         if (!S921WRunStore.isArmed(this)) {
@@ -214,20 +224,34 @@ class S921WRootService : Service() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                AppLog.error(AppLogTags.BOOT, "S921W root run stopped", error)
-                S921WRunStore.finish(
-                    this@S921WRootService,
-                    "Stopped safely: ${error.message ?: error.javaClass.simpleName}",
-                    success = false,
-                )
-                restoreWirelessAdbIfNeeded()
+                AppLog.error(AppLogTags.BOOT, "S921W root run paused or stopped", error)
+                val reason = error.message ?: error.javaClass.simpleName
+                val fatal = reason.startsWith("Unsupported device/build") ||
+                    S921WRunStore.phase(this@S921WRootService) == "LOADING_KERNELSU"
+                if (fatal) {
+                    S921WRunStore.finish(
+                        this@S921WRootService,
+                        "FAILED safely: $reason",
+                        success = false,
+                    )
+                    restoreWirelessAdbIfNeeded()
+                } else {
+                    // A transient ADB/wireless-debugging failure must not erase the run's remaining
+                    // boot budget. It stays armed for an explicit Resume after pairing/transport is fixed.
+                    S921WRunStore.setStatus(
+                        this@S921WRootService,
+                        "PAUSED — $reason. The bounded run remains armed; fix wireless ADB and tap Resume.",
+                        "PAUSED",
+                    )
+                    S921WRunStore.append(this@S921WRootService, "Run paused without consuming another boot or attempt.")
+                }
             } finally {
                 releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(latestStartId)
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
