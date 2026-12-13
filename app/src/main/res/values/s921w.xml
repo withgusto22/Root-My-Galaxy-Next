@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s921w_pair_wireless_adb">Pair wireless ADB</string>
+    <string name="s921w_repair_wireless_adb">Re-pair wireless ADB</string>
+    <string name="s921w_stop_future_attempts">Stop future attempts and reboots</string>
+    <string name="s921w_resume_reconnect">Resume / reconnect</string>
+    <string name="s921w_start_new_run">Start a new run</string>
+    <string name="s921w_run_root">Run S921W Root</string>
+    <string name="s921w_start_bounded_run">Start bounded run</string>
+    <string name="residue_role_directory">Temporary working directory</string>
+</resources>
