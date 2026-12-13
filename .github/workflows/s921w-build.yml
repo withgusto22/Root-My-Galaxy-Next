@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -32,6 +32,11 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0 cmake;3.22.1'
           accept-android-sdk-licenses: true
+
+      # setup-android can leave newly published SDK package licences unanswered on a
+      # fresh runner image. Accept them non-interactively before Gradle resolves AGP.
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
 
       - name: Set up NDK
         uses: nttld/setup-ndk@v1
