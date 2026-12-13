@@ -564,5 +564,5 @@ val fetchS921WArtifacts = tasks.register<FetchS921WArtifacts>("fetchS921WArtifac
     outputDir.set(layout.buildDirectory.dir("generated/s921wAssets"))
 }
 
-android.sourceSets.getByName("main").assets.srcDir(fetchS921WArtifacts.map { it.outputDir })
+android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/s921wAssets"))
 tasks.named("preBuild").configure { dependsOn(fetchS921WArtifacts) }
