@@ -129,6 +129,15 @@
           broadcast, both wait, and a process that outlives the app's own is what a boot path needs.
         -->
         <service
+            android:name=".S921WRootService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="runs an explicitly armed, device-specific temporary-root procedure with bounded reboot retries and paired wireless ADB" />
+        </service>
+        <service
             android:name=".DfrBootService"
             android:exported="false"
             android:process=":autoroot_gate"
@@ -179,15 +188,14 @@
             android:exported="false" />
         <activity
             android:name=".MainActivity"
+            android:exported="false" />
+        <activity
+            android:name=".S921WRootActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- What a long press on the app icon offers, without the app being opened first. -->
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
     </application>
 </manifest>
