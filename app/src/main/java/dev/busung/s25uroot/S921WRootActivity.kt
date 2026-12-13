@@ -44,7 +44,10 @@ class S921WRootActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            RootMyGalaxyTheme {
+            RootMyGalaxyTheme(
+                accentColor = AccentColor.Dynamic,
+                themeMode = AppThemeMode.System,
+            ) {
                 S921WRootScreen()
             }
         }
