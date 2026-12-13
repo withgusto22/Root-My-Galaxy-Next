@@ -9,9 +9,11 @@ on:
 permissions:
   contents: read
 
+# Keep each commit's verification independent. A newer push must not strand the
+# final branch-head build behind an older runner that is still executing.
 concurrency:
-  group: s921w-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: s921w-build-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   build:
