@@ -1,4 +1,6 @@
 import java.io.File
+import java.net.URL
+import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import org.gradle.api.DefaultTask
@@ -543,13 +545,13 @@ abstract class FetchS921WArtifacts : DefaultTask() {
         assets.forEach { (sourcePath, assetPath, expectedMd5) ->
             val destination = File(root, assetPath)
             destination.parentFile.mkdirs()
-            val url = java.net.URL(
+            val url = URL(
                 "https://raw.githubusercontent.com/withgusto22/s24-e1q-root/$revision/$sourcePath",
             )
             url.openStream().use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }
             }
-            val digest = java.security.MessageDigest.getInstance("MD5")
+            val digest = MessageDigest.getInstance("MD5")
                 .digest(destination.readBytes())
                 .joinToString("") { "%02x".format(it) }
             check(digest == expectedMd5) {
