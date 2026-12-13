@@ -554,8 +554,14 @@ class S921WRootService : Service() {
 
         val loadCommand =
             "$shadow late-load --allow-shell --ephemeral --kmi ${S921WTarget.KMI} 2>&1 | tail -12"
-        val loaded = session.shell("$HELPER_PATH -c '$loadCommand'")
-        S921WRunStore.append(this, "KernelSU late-load output (diagnostic only): ${loaded.output.trim()}")
+        val loaded = session.runStreaming(
+            command = "$HELPER_PATH -c '$loadCommand'",
+            overallTimeoutMs = LOADER_TIMEOUT_MILLIS,
+            stallTimeoutMs = LOADER_TIMEOUT_MILLIS,
+        ) { chunk ->
+            if (chunk.isNotBlank()) S921WRunStore.append(this, "KernelSU loader: ${chunk.trim()}")
+        }
+        S921WRunStore.append(this, "KernelSU late-load stream ended (diagnostic only): ${loaded.takeLast(2_000)}")
 
         // The loader's exit/output is not accepted as proof. Read the module list and su interface
         // separately, through the ADB shell, after the loader has returned.
@@ -790,6 +796,7 @@ class S921WRootService : Service() {
         private const val UPTIME_POLL_MILLIS = 5_000L
         private const val ATTEMPT_POLLS = 12
         private const val ATTEMPT_POLL_MILLIS = 12_000L
+        private const val LOADER_TIMEOUT_MILLIS = 300_000L
         private const val WAKELOCK_MAX_MILLIS = 35 * 60 * 1_000L
 
         private const val PRELOAD_PATH = "/data/local/tmp/cve-e1q-102-stable.so"
