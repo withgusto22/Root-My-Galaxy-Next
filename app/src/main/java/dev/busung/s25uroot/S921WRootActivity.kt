@@ -17,13 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,14 +139,16 @@ private fun S921WRootScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(AdbPairingSetupActivity.pairingIntent(context, forceRepair = paired))
-                    },
+                AppActionButton(
+                    AppAction(
+                        label = if (paired) R.string.s921w_repair_wireless_adb else R.string.s921w_pair_wireless_adb,
+                        role = AppActionRole.Priority,
+                        onClick = {
+                            context.startActivity(AdbPairingSetupActivity.pairingIntent(context, forceRepair = paired))
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (paired) "Re-pair wireless ADB" else "Pair wireless ADB")
-                }
+                )
             }
         }
 
@@ -159,48 +158,56 @@ private fun S921WRootScreen() {
                 Text(runState.status, fontWeight = FontWeight.SemiBold)
                 if (runState.boot > 0) Text("Boot ${runState.boot}/8 · Attempt ${runState.attempt}/10 · Consecutive dead attempts ${runState.deadAttempts}/3")
                 if (active) {
-                    Button(
-                        onClick = {
-                            context.startService(
-                                Intent(context, S921WRootService::class.java)
-                                    .setAction(S921WRootService.ACTION_STOP),
-                            )
-                        },
+                    AppActionButton(
+                        AppAction(
+                            label = R.string.s921w_stop_future_attempts,
+                            role = AppActionRole.Destructive,
+                            onClick = {
+                                context.startService(
+                                    Intent(context, S921WRootService::class.java)
+                                        .setAction(S921WRootService.ACTION_STOP),
+                                )
+                            },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Stop future attempts and reboots")
-                    }
+                    )
                     Text(
                         "Stop takes effect after the current bounded attempt. It does not kill an exploit process whose lifetime cannot be confirmed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(
-                        onClick = { S921WRootService.start(context) },
-                        enabled = paired && (wirelessEnabled || secureSettingsGranted),
+                    AppActionButton(
+                        AppAction(
+                            label = R.string.s921w_resume_reconnect,
+                            role = AppActionRole.Priority,
+                            enabled = paired && (wirelessEnabled || secureSettingsGranted),
+                            onClick = { S921WRootService.start(context) },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Resume / reconnect")
-                    }
+                    )
                 } else if (runState.phase == "COMPLETE") {
                     Text("KernelSU verification passed for this boot. Root is temporary and will disappear at reboot.")
                 } else if (runState.phase == "FAILED") {
                     Text("The previous run ended. Read the log before starting another run.")
-                    Button(
-                        onClick = { showStartConfirmation = true },
-                        enabled = canStart,
+                    AppActionButton(
+                        AppAction(
+                            label = R.string.s921w_start_new_run,
+                            role = AppActionRole.Priority,
+                            enabled = canStart,
+                            onClick = { showStartConfirmation = true },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Start a new run")
-                    }
+                    )
                 } else {
-                    Button(
-                        onClick = { showStartConfirmation = true },
-                        enabled = canStart,
+                    AppActionButton(
+                        AppAction(
+                            label = R.string.s921w_run_root,
+                            role = AppActionRole.Priority,
+                            enabled = canStart,
+                            onClick = { showStartConfirmation = true },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (runState.phase == "IDLE") "Run Root" else "Start S921W Root")
-                    }
+                    )
                 }
             }
         }
@@ -240,16 +247,24 @@ private fun S921WRootScreen() {
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showStartConfirmation = false
-                        S921WRunStore.arm(context)
-                        S921WRootService.start(context)
-                    },
-                ) { Text("Start bounded run") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStartConfirmation = false }) { Text("Cancel") }
+                AppDialogActions(
+                    actions = listOf(
+                        AppAction(
+                            label = R.string.s921w_start_bounded_run,
+                            role = AppActionRole.Priority,
+                            onClick = {
+                                showStartConfirmation = false
+                                S921WRunStore.arm(context)
+                                S921WRootService.start(context)
+                            },
+                        ),
+                        AppAction(
+                            label = R.string.action_cancel,
+                            role = AppActionRole.Standard,
+                            onClick = { showStartConfirmation = false },
+                        ),
+                    ),
+                )
             },
         )
     }
